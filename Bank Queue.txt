@@ -1,0 +1,190 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <time.h>
+
+#define DAY_MINUTES 480
+#define MAX_TELLERS 2   // Change to 1, 2, or 3 tellers to test effect
+
+// ---------- STRUCT DEFINITIONS ----------
+typedef struct Customer {
+    int arrival_time;
+    struct Customer *next;
+} Customer;
+
+typedef struct Teller {
+    int busy_until;
+} Teller;
+
+// ---------- QUEUE FUNCTIONS ----------
+void enqueue(Customer **front, Customer **rear, int arrival_time) {
+    Customer *new_cust = (Customer *)malloc(sizeof(Customer));
+    if (new_cust == NULL) {
+        printf("Memory allocation failed!\n");
+        exit(1);
+    }
+    new_cust->arrival_time = arrival_time;
+    new_cust->next = NULL;
+
+    if (*rear == NULL) {
+        *front = *rear = new_cust;
+    } else {
+        (*rear)->next = new_cust;
+        *rear = new_cust;
+    }
+}
+
+int dequeue(Customer **front, Customer **rear) {
+    if (*front == NULL) return -1; // Queue empty
+    Customer *temp = *front;
+    int arrival = temp->arrival_time;
+    *front = (*front)->next;
+    if (*front == NULL) *rear = NULL;
+    free(temp);
+    return arrival;
+}
+
+// ---------- POISSON RANDOM FUNCTION ----------
+int poissonRandom(double lambda) {
+    double L = exp(-lambda);
+    double p = 1.0;
+    int k = 0;
+    do {
+        k++;
+        p *= ((double)rand() / RAND_MAX);
+    } while (p > L);
+    return k - 1;
+}
+
+// ---------- SERVICE TIME ----------
+int randomServiceTime() {
+    return 2 + (rand() % 2); // 2 or 3 minutes
+}
+
+// ---------- STATISTICS ----------
+int compareInts(const void *a, const void *b) {
+    int x = *(const int *)a;
+    int y = *(const int *)b;
+    return (x - y);
+}
+
+double calculateMean(int *arr, int n) {
+    double sum = 0.0;
+    for (int i = 0; i < n; i++) sum += arr[i];
+    return sum / n;
+}
+
+double calculateStdDev(int *arr, int n, double mean) {
+    double sumSq = 0.0;
+    for (int i = 0; i < n; i++) {
+        double diff = arr[i] - mean;
+        sumSq += diff * diff;
+    }
+    return sqrt(sumSq / n);
+}
+
+int calculateMode(int *arr, int n) {
+    int mode = arr[0];
+    int maxCount = 1;
+    int count = 1;
+    for (int i = 1; i < n; i++) {
+        if (arr[i] == arr[i - 1]) count++;
+        else count = 1;
+        if (count > maxCount) {
+            maxCount = count;
+            mode = arr[i];
+        }
+    }
+    return mode;
+}
+
+// ---------- MAIN SIMULATION ----------
+int main() {
+    srand((unsigned int)time(NULL));
+
+    double lambda;
+    printf("Enter average number of customers arriving per minute (lambda): ");
+    if (scanf("%lf", &lambda) != 1 || lambda < 0) {
+        printf("Invalid input. Please enter a positive number.\n");
+        return 1;
+    }
+
+    // Initialize queue and tellers
+    Customer *front = NULL;
+    Customer *rear = NULL;
+    Teller tellers[MAX_TELLERS];
+    for (int t = 0; t < MAX_TELLERS; t++) tellers[t].busy_until = 0;
+
+    // Dynamic array for wait times
+    int capacity = 1000;
+    int *wait_times = (int *)malloc(sizeof(int) * capacity);
+    if (wait_times == NULL) {
+        printf("Memory allocation failed for wait_times.\n");
+        return 1;
+    }
+    int wait_count = 0;
+
+    // Simulation loop: 480 minutes
+    for (int minute = 0; minute < DAY_MINUTES; minute++) {
+        // Step 1: Generate arrivals (Poisson process)
+        int arrivals = poissonRandom(lambda);
+        for (int i = 0; i < arrivals; i++) {
+            enqueue(&front, &rear, minute);
+        }
+
+        // Step 2: Tellers serve customers
+        for (int t = 0; t < MAX_TELLERS; t++) {
+            if (tellers[t].busy_until <= minute && front != NULL) {
+                int arrival_time = dequeue(&front, &rear);
+                int wait_time = minute - arrival_time;
+
+                // Expand wait_times array if needed
+                if (wait_count >= capacity) {
+                    capacity *= 2;
+                    int *temp = (int *)realloc(wait_times, sizeof(int) * capacity);
+                    if (temp == NULL) {
+                        printf("Realloc failed.\n");
+                        free(wait_times);
+                        return 1;
+                    }
+                    wait_times = temp;
+                }
+
+                wait_times[wait_count++] = wait_time;
+                tellers[t].busy_until = minute + randomServiceTime();
+            }
+        }
+    }
+
+    // Final Report
+    if (wait_count == 0) {
+        printf("\nNo customers served today.\n");
+        free(wait_times);
+        return 0;
+    }
+
+    // Sort wait times for median/mode
+    qsort(wait_times, wait_count, sizeof(int), compareInts);
+
+    double mean = calculateMean(wait_times, wait_count);
+    double stddev = calculateStdDev(wait_times, wait_count, mean);
+    int median;
+    if (wait_count % 2 == 0)
+        median = (wait_times[wait_count / 2 - 1] + wait_times[wait_count / 2]) / 2;
+    else
+        median = wait_times[wait_count / 2];
+    int mode = calculateMode(wait_times, wait_count);
+    int max_wait = wait_times[wait_count - 1];
+
+    printf("\n====== DAILY BANK QUEUE REPORT ======\n");
+    printf("Total customers served: %d\n", wait_count);
+    printf("Mean wait time: %.2f minutes\n", mean);
+    printf("Median wait time: %d minutes\n", median);
+    printf("Mode wait time: %d minutes\n", mode);
+    printf("Standard deviation: %.2f\n", stddev);
+    printf("Longest wait time: %d minutes\n", max_wait);
+    printf("=====================================\n");
+
+    free(wait_times);
+    return 0;
+}
